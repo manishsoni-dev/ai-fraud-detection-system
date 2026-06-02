@@ -1,0 +1,50 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Env files
+.env
+.envrc
+
+# macOS
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints
+
+# Pytest
+.pytest_cache/
+
+# IDEs
+.vscode/
+.idea/
+
+# Mypy
+.mypy_cache/
+
+# Local datasets and generated model artifacts
+data/raw/*.csv
+models/*.joblib
+
+# Repository safety
+node_modules/
+.env.*
+!.env.example
+.next/
+*.log
+.idea/
+.vscode/
