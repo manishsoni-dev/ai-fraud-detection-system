@@ -63,6 +63,16 @@ if [ -n "$ARTIFACT" ]; then
 fi
 echo ""
 
+# ── GET /report-status ────────────────────────────────────────────────────────
+echo "→ GET /report-status"
+REPORT_STATUS=$(curl -sf --max-time 10 "$BASE_URL/report-status" 2>&1) || { red "  ✗ /report-status failed"; FAIL=$((FAIL+1)); REPORT_STATUS=""; }
+if [ -n "$REPORT_STATUS" ]; then
+  check "/report-status has bootstrap_enabled field" "$REPORT_STATUS" '"bootstrap_enabled"'
+  check "/report-status has reports_available field"  "$REPORT_STATUS" '"reports_available"'
+  dim   "  $(echo "$REPORT_STATUS" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(f\"bootstrap_enabled={d['"'"'bootstrap_enabled'"'"']}, reports_available={d['"'"'reports_available'"'"']}\"' 2>/dev/null || echo "$REPORT_STATUS")"
+fi
+echo ""
+
 # ── GET /policy-recommendation ────────────────────────────────────────────────
 echo "→ GET /policy-recommendation"
 POLICY=$(curl -s --max-time 10 "$BASE_URL/policy-recommendation" 2>&1) || { red "  ✗ /policy-recommendation request failed"; FAIL=$((FAIL+1)); POLICY=""; }

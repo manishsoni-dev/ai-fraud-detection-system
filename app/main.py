@@ -6,6 +6,7 @@ GET  /health             — Liveness check; reports model and artifact status.
 GET  /model-info         — Returns metadata from the trained model artifact.
 GET  /threshold-info     — Reports the active decision threshold and its source.
 GET  /artifact-status    — Reports model artifact availability and source.
+GET  /report-status      — Reports whether all analytical report files are present.
 POST /predict            — Scores a single transaction for fraud risk.
 GET  /policy-metrics     — Aggregate policy performance over the held-out test set.
 GET  /policy-recommendation — Calibrated optimal thresholds.
@@ -47,6 +48,7 @@ from src.predict import (
     load_recommended_threshold,
     predict_transaction,
 )
+from src.report_bootstrap import ensure_reports_if_enabled
 
 from .schemas import PredictionResponse, ThresholdInfoResponse, TransactionInput
 
@@ -63,11 +65,17 @@ _ARTIFACT_STATUS: Dict[str, Any] = {
     "message": "Startup not yet completed.",
 }
 
+_REPORT_STATUS: Dict[str, Any] = {
+    "bootstrap_enabled": False,
+    "reports_available": False,
+    "message": "Startup not yet completed.",
+}
+
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):  # noqa: ARG001
-    """Run model artifact check on startup; log result."""
-    global _ARTIFACT_STATUS  # noqa: PLW0603
+    """Run model artifact check and optional report bootstrap on startup; log result."""
+    global _ARTIFACT_STATUS, _REPORT_STATUS  # noqa: PLW0603
 
     status_info = ensure_model_artifact()
     _ARTIFACT_STATUS = status_info
@@ -81,6 +89,18 @@ async def lifespan(application: FastAPI):  # noqa: ARG001
                 "STRICT_MODEL_REQUIRED=true but model artifact is missing. "
                 "Set MODEL_ARTIFACT_URL or place the artifact at the configured MODEL_PATH."
             )
+
+    # Conditionally regenerate analytical reports (controlled by
+    # GENERATE_REPORTS_ON_STARTUP env var; default=false for local dev).
+    report_status = ensure_reports_if_enabled()
+    _REPORT_STATUS = report_status
+    if report_status.get("reports_available"):
+        log.info("✓ Analytical reports available.")
+    else:
+        log.warning(
+            "⚠  Some analytical reports are missing — report endpoints will return 404. "
+            "Set GENERATE_REPORTS_ON_STARTUP=true or run './scripts/run_reports.sh'."
+        )
 
     yield  # application is running
 
@@ -163,6 +183,26 @@ def artifact_status() -> Dict[str, Any]:
     Source is one of: ``"local"`` | ``"downloaded"`` | ``"missing"``.
     """
     return _ARTIFACT_STATUS
+
+
+@app.get(
+    "/report-status",
+    summary="Analytical report file availability",
+    response_description="Reports whether the four analytical JSON reports are present on disk.",
+    tags=["Operations"],
+)
+def report_status() -> Dict[str, Any]:
+    """Return the analytical report availability status captured at startup.
+
+    The four reports served by the API report-endpoints are:
+    ``policy_evaluation.json``, ``policy_recommendation.json``,
+    ``rule_diagnostics.json``, and ``error_analysis.json``.
+
+    When ``reports_available`` is ``false`` the report endpoints return 404.
+    Run ``./scripts/run_reports.sh`` or set ``GENERATE_REPORTS_ON_STARTUP=true``
+    to populate the reports before starting the server.
+    """
+    return _REPORT_STATUS
 
 
 @app.get(

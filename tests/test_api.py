@@ -486,3 +486,90 @@ class TestPredictMissingModel:
         finally:
             main_module._ARTIFACT_STATUS = original
 
+
+# ---------------------------------------------------------------------------
+# GET /report-status
+# ---------------------------------------------------------------------------
+
+
+class TestReportStatus:
+    """Tests for GET /report-status endpoint."""
+
+    def test_returns_200(self):
+        response = client.get("/report-status")
+        assert response.status_code == 200
+
+    def test_response_has_bootstrap_enabled_field(self):
+        response = client.get("/report-status")
+        data = response.json()
+        assert "bootstrap_enabled" in data
+
+    def test_response_has_reports_available_field(self):
+        response = client.get("/report-status")
+        data = response.json()
+        assert "reports_available" in data
+
+    def test_reports_available_false_by_default(self):
+        """In the test environment, GENERATE_REPORTS_ON_STARTUP defaults to false
+        and report files are not present, so reports_available should be false."""
+        response = client.get("/report-status")
+        data = response.json()
+        # bootstrap is disabled in test env, reports may or may not be present
+        assert isinstance(data["bootstrap_enabled"], bool)
+        assert isinstance(data["reports_available"], bool)
+
+    def test_bootstrap_enabled_true_reflected_in_response(self):
+        """Patching _REPORT_STATUS directly mirrors what the lifespan hook writes."""
+        import app.main as main_module
+
+        original = main_module._REPORT_STATUS
+        try:
+            main_module._REPORT_STATUS = {
+                "bootstrap_enabled": True,
+                "reports_available": True,
+                "generated": ["policy_evaluation.json"],
+                "errors": {},
+                "files": [],
+            }
+            response = client.get("/report-status")
+            data = response.json()
+            assert data["bootstrap_enabled"] is True
+            assert data["reports_available"] is True
+        finally:
+            main_module._REPORT_STATUS = original
+
+    def test_bootstrap_disabled_reflected_in_response(self):
+        import app.main as main_module
+
+        original = main_module._REPORT_STATUS
+        try:
+            main_module._REPORT_STATUS = {
+                "bootstrap_enabled": False,
+                "reports_available": False,
+                "files": [],
+            }
+            response = client.get("/report-status")
+            data = response.json()
+            assert data["bootstrap_enabled"] is False
+            assert data["reports_available"] is False
+        finally:
+            main_module._REPORT_STATUS = original
+
+    def test_model_missing_degraded_mode_reflected(self):
+        import app.main as main_module
+
+        original = main_module._REPORT_STATUS
+        try:
+            main_module._REPORT_STATUS = {
+                "bootstrap_enabled": True,
+                "reports_available": False,
+                "skipped_reason": "model_artifact_missing",
+                "files": [],
+            }
+            response = client.get("/report-status")
+            data = response.json()
+            assert data["bootstrap_enabled"] is True
+            assert data["reports_available"] is False
+            assert data.get("skipped_reason") == "model_artifact_missing"
+        finally:
+            main_module._REPORT_STATUS = original

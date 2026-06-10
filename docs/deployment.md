@@ -90,7 +90,7 @@ curl https://your-api-domain/artifact-status
    |---------|-------|
    | Runtime | Python 3 |
    | Build command | `pip install -r requirements.txt` |
-   | Start command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
+   | Start command | `bash scripts/start_backend_prod.sh` |
 
 4. Set environment variables:
 
@@ -98,6 +98,7 @@ curl https://your-api-domain/artifact-status
    PYTHONPATH=.
    MODEL_ARTIFACT_URL=<your-model-url>
    STRICT_MODEL_REQUIRED=true
+   GENERATE_REPORTS_ON_STARTUP=true
    CORS_ALLOW_ORIGINS=https://your-frontend-domain.vercel.app
    ```
 
@@ -118,7 +119,7 @@ BASE_URL=https://your-backend.onrender.com ./scripts/smoke_api.sh
 3. Railway auto-detects Python; set start command in `railway.toml` if needed:
    ```toml
    [deploy]
-   startCommand = "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+   startCommand = "bash scripts/start_backend_prod.sh"
    ```
 
 ---
@@ -135,10 +136,11 @@ docker run -p 8000:8000 \
   -v $(pwd)/reports:/app/reports \
   fraud-detection-api
 
-# Run in production (model downloads on startup)
+# Run in production (model downloads and reports generate on startup)
 docker run -p 8000:8000 \
   -e MODEL_ARTIFACT_URL=https://your-model-url/fraud_model.joblib \
   -e STRICT_MODEL_REQUIRED=true \
+  -e GENERATE_REPORTS_ON_STARTUP=true \
   -e CORS_ALLOW_ORIGINS=https://your-frontend.vercel.app \
   fraud-detection-api
 ```
@@ -197,6 +199,7 @@ If you see CORS errors in the browser:
 | `MODEL_ARTIFACT_URL` | For cloud | _(empty)_ | URL to download model on startup |
 | `STRICT_MODEL_REQUIRED` | No | `false` | Fail startup if model missing |
 | `CORS_ALLOW_ORIGINS` | Yes | localhost variants | Comma-separated allowed origins |
+| `GENERATE_REPORTS_ON_STARTUP` | No | `false` | Dynamically generate missing reports on startup |
 
 ### Frontend
 
@@ -239,17 +242,34 @@ BASE_URL=https://your-backend.onrender.com ./scripts/smoke_api.sh
 
 ---
 
-## Generating Reports for the Deployed API
+## Report Bootstrap Strategy (Recommended for Cloud / Demo)
 
-The policy/diagnostics/error-analysis endpoints (`/policy-metrics`, `/policy-recommendation`, etc.) serve pre-generated JSON reports. These are **not** generated automatically in deployment — they require the dataset and a trained model.
+The policy/diagnostics/error-analysis endpoints (`/policy-metrics`, `/policy-recommendation`, etc.) serve pre-generated JSON reports. 
 
-**Workflow:**
-1. Train locally: `./scripts/train.sh`
-2. Generate reports: `./scripts/run_reports.sh`
-3. Commit the JSON reports to git (they are small) **or** upload them separately to the server.
+By default, these reports are gitignored. To ensure the API functions fully in a cloud environment (e.g. Render, Railway, Docker) without needing to commit generated files to git, you can enable the **Report Bootstrap Strategy**:
 
-To commit report JSONs, temporarily comment out `reports/*.json` from `.gitignore` or add them explicitly:
+1. Set `GENERATE_REPORTS_ON_STARTUP=true` on your cloud host.
+2. Ensure `MODEL_ARTIFACT_URL` is configured to download the model.
+3. Configure the container/service to run the startup script: `bash scripts/start_backend_prod.sh`.
+
+During startup, the system will download the model, then call `src.report_bootstrap.ensure_reports_if_enabled()`. This will run the analytical reports in dependency order:
+1. `policy_evaluation.json` — via `src.policy_evaluate`
+2. `rule_diagnostics.json` — via `src.rule_diagnostics`
+3. `policy_recommendation.json` — via `src.policy_calibrate`
+4. `error_analysis.json` — via `src.error_analysis`
+
+If the model is not yet trained or missing, the system will log a warning and start FastAPI in a degraded mode (where endpoints return 404 for missing reports, but health checks and manual operations still work).
+
+Check report availability status via the `/report-status` endpoint:
 ```bash
-git add -f reports/policy_evaluation.json reports/policy_recommendation.json
-git commit -m "chore: add pre-generated policy reports for deployment"
+curl -sf "$BASE_URL/report-status" | python -m json.tool
+```
+
+### Alternative: Offline Report Commit
+If you do not want to generate reports on startup, you can generate them locally and commit them using `--force`:
+```bash
+./scripts/train.sh
+./scripts/run_reports.sh
+git add -f reports/policy_evaluation.json reports/policy_recommendation.json reports/rule_diagnostics.json reports/error_analysis.json
+git commit -m "chore: add pre-generated reports for offline deployment"
 ```

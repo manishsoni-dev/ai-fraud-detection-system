@@ -42,6 +42,14 @@ _RAW_CORS: str = os.getenv(
 CORS_ALLOW_ORIGINS: Final[List[str]] = [
     origin.strip() for origin in _RAW_CORS.split(",") if origin.strip()
 ]
+
+# When true the production startup script will generate all analytical reports
+# before handing off to uvicorn. Set to false (default) for local dev so startup
+# stays instant. Set to true for Render / Railway / Docker demo deployments.
+GENERATE_REPORTS_ON_STARTUP: Final[bool] = (
+    os.getenv("GENERATE_REPORTS_ON_STARTUP", "false").lower().strip() == "true"
+)
+
 METRICS_PATH: Final[Path] = REPORTS_DIR / "metrics.json"
 CLASSIFICATION_REPORT_PATH: Final[Path] = REPORTS_DIR / "classification_report.txt"
 CONFUSION_MATRIX_PATH: Final[Path] = REPORTS_DIR / "confusion_matrix.png"
@@ -77,6 +85,15 @@ TARGET_MIN_BLOCK_PRECISION: Final[float] = 0.95
 POLICY_CALIBRATION_PATH: Final[Path] = REPORTS_DIR / "policy_calibration.json"
 POLICY_CALIBRATION_CSV_PATH: Final[Path] = REPORTS_DIR / "policy_calibration.csv"
 POLICY_RECOMMENDATION_PATH: Final[Path] = REPORTS_DIR / "policy_recommendation.json"
+
+# The four JSON reports that the API report-endpoints serve. If these are
+# absent the API returns 404. report_bootstrap.py can regenerate them.
+REPORT_BOOTSTRAP_REQUIRED_FILES: Final[List[Path]] = [
+    REPORTS_DIR / "policy_evaluation.json",
+    REPORTS_DIR / "policy_recommendation.json",
+    REPORTS_DIR / "rule_diagnostics.json",
+    REPORTS_DIR / "error_analysis.json",
+]
 
 # Columns that should be removed prior to preprocessing/training because
 # they are high-cardinality identifiers that would explode one-hot encodings
@@ -195,4 +212,6 @@ __all__ = [
 	"MODEL_ARTIFACT_URL",
 	"STRICT_MODEL_REQUIRED",
 	"CORS_ALLOW_ORIGINS",
+	"GENERATE_REPORTS_ON_STARTUP",
+	"REPORT_BOOTSTRAP_REQUIRED_FILES",
 ]
