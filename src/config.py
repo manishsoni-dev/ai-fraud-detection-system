@@ -1,10 +1,10 @@
 """Configuration for ai-fraud-detection-system.
- 
+
 Add project-level constants and configuration here.
 """
 
 from pathlib import Path
-from typing import Final
+from typing import Final, Optional
 
 
 # Base project directory (two levels up from this file)
@@ -21,16 +21,37 @@ METRICS_PATH: Final[Path] = REPORTS_DIR / "metrics.json"
 CLASSIFICATION_REPORT_PATH: Final[Path] = REPORTS_DIR / "classification_report.txt"
 CONFUSION_MATRIX_PATH: Final[Path] = REPORTS_DIR / "confusion_matrix.png"
 CV_METRICS_PATH: Final[Path] = REPORTS_DIR / "cv_metrics.json"
+
 # Evaluation artifacts
 EVALUATION_METRICS_PATH: Final[Path] = REPORTS_DIR / "metrics.json"
 ROC_CURVE_PATH: Final[Path] = REPORTS_DIR / "roc_curve.png"
 PRECISION_RECALL_CURVE_PATH: Final[Path] = REPORTS_DIR / "precision_recall_curve.png"
 THRESHOLD_ANALYSIS_PATH: Final[Path] = REPORTS_DIR / "threshold_analysis.csv"
+THRESHOLD_SUMMARY_PATH: Final[Path] = REPORTS_DIR / "threshold_summary.json"
+DATASET_PROFILE_PATH: Final[Path] = REPORTS_DIR / "dataset_profile.json"
 
 # Modeling constants
 TARGET_COLUMN: Final[str] = "isFraud"
 RANDOM_STATE: Final[int] = 42
 TEST_SIZE: Final[float] = 0.2
+
+# Prediction threshold: probability above this value is classified as fraud.
+# Used by the REST API prediction layer as the default decision cutoff.
+DEFAULT_PREDICTION_THRESHOLD: Final[float] = 0.5
+
+# Policy calibration defaults
+REVIEW_RULE_RISK_THRESHOLD: Final[float] = 0.55
+REVIEW_COMBINED_RISK_THRESHOLD: Final[float] = 0.55
+BLOCK_COMBINED_RISK_THRESHOLD: Final[float] = 0.80
+
+TARGET_MIN_FRAUD_CAPTURE_RATE: Final[float] = 0.98
+TARGET_MAX_MANUAL_REVIEW_RATE: Final[float] = 0.10
+TARGET_MAX_LEGITIMATE_REVIEW_RATE: Final[float] = 0.10
+TARGET_MIN_BLOCK_PRECISION: Final[float] = 0.95
+
+POLICY_CALIBRATION_PATH: Final[Path] = REPORTS_DIR / "policy_calibration.json"
+POLICY_CALIBRATION_CSV_PATH: Final[Path] = REPORTS_DIR / "policy_calibration.csv"
+POLICY_RECOMMENDATION_PATH: Final[Path] = REPORTS_DIR / "policy_recommendation.json"
 
 # Columns that should be removed prior to preprocessing/training because
 # they are high-cardinality identifiers that would explode one-hot encodings
@@ -39,8 +60,33 @@ DROP_COLUMNS: Final[list] = [
 	"nameDest",
 ]
 
-# By default train on a stratified sample of this many rows to keep local
-# development fast and predictable. Set to `None` to train on the full dataset.
+# ---------------------------------------------------------------------------
+# Sampling strategy
+# ---------------------------------------------------------------------------
+# SAMPLING_STRATEGY controls how training data is drawn from the raw CSV.
+#
+# "fraud_aware" (default, recommended):
+#   Keeps all fraud rows and samples a controlled number of legitimate rows.
+#   This produces a much richer held-out test set for fraud evaluation, because
+#   a proportional 100k-row sample would yield only ~129 fraud examples from a
+#   dataset with a 0.129% fraud rate.
+#
+# "proportional" (legacy):
+#   Draws a stratified sample of TRAIN_SAMPLE_SIZE rows that mirrors the class
+#   distribution of the full dataset. Use when you want to approximate real
+#   class ratios exactly (e.g., for production probability calibration).
+#
+# Raise ValueError for any other value.
+SAMPLING_STRATEGY: Final[str] = "fraud_aware"
+
+# When SAMPLING_STRATEGY == "fraud_aware":
+USE_ALL_FRAUD_CASES: Final[bool] = True        # include every fraud row from the CSV
+LEGIT_SAMPLE_SIZE: Final[int] = 250000         # number of legitimate rows to sample
+MAX_FRAUD_ROWS: Final[Optional[int]] = None    # cap on fraud rows (None = no cap)
+MIN_TEST_FRAUD_COUNT: Final[int] = 500         # warn if test set has fewer fraud cases
+
+# TRAIN_SAMPLE_SIZE is kept for backward compatibility with the legacy
+# "proportional" sampling path.  Set to None to use the full dataset.
 TRAIN_SAMPLE_SIZE: Final[int] = 100000
 
 # Memory / IO tuning for large CSVs
@@ -85,12 +131,19 @@ __all__ = [
 	"METRICS_PATH",
 	"CLASSIFICATION_REPORT_PATH",
 	"CONFUSION_MATRIX_PATH",
+	"CV_METRICS_PATH",
 	"TARGET_COLUMN",
 	"RANDOM_STATE",
 	"TEST_SIZE",
+	"DEFAULT_PREDICTION_THRESHOLD",
 	"REQUIRED_COLUMNS",
 	"OPTIONAL_COLUMNS",
 	"DROP_COLUMNS",
+	"SAMPLING_STRATEGY",
+	"USE_ALL_FRAUD_CASES",
+	"LEGIT_SAMPLE_SIZE",
+	"MAX_FRAUD_ROWS",
+	"MIN_TEST_FRAUD_COUNT",
 	"TRAIN_SAMPLE_SIZE",
 	"USE_MEMORY_EFFICIENT_LOADING",
 	"DATA_CHUNK_SIZE",
@@ -101,4 +154,16 @@ __all__ = [
 	"ROC_CURVE_PATH",
 	"PRECISION_RECALL_CURVE_PATH",
 	"THRESHOLD_ANALYSIS_PATH",
+	"THRESHOLD_SUMMARY_PATH",
+	"DATASET_PROFILE_PATH",
+	"REVIEW_RULE_RISK_THRESHOLD",
+	"REVIEW_COMBINED_RISK_THRESHOLD",
+	"BLOCK_COMBINED_RISK_THRESHOLD",
+	"TARGET_MIN_FRAUD_CAPTURE_RATE",
+	"TARGET_MAX_MANUAL_REVIEW_RATE",
+	"TARGET_MAX_LEGITIMATE_REVIEW_RATE",
+	"TARGET_MIN_BLOCK_PRECISION",
+	"POLICY_CALIBRATION_PATH",
+	"POLICY_CALIBRATION_CSV_PATH",
+	"POLICY_RECOMMENDATION_PATH",
 ]

@@ -1,0 +1,50 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# macOS
+.DS_Store
+__MACOSX/
+
+# Environment
+.env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+
+# Large data & model artifacts — mount at runtime
+data/
+models/
+notebooks/
+
+# Reports — regenerated at runtime
+reports/
+
+# Node / frontend build (not needed in backend image)
+frontend/
+dashboard/
+
+# Git and IDE
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Temp diagnostic files
+.disk-usage
+.junk-files
+.ls-files
+
+# Docs (not needed in runtime image)
+README.md
+PROJECT_STATE.md

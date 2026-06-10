@@ -1,50 +1,54 @@
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[cod]
-*$py.class
-
-# C extensions
-*.so
-
-# Distribution / packaging
-*.egg-info/
-dist/
-build/
-
-# Virtual environments
+# Python
 .venv/
 venv/
-env/
-
-# Env files
-.env
-.envrc
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # macOS
 .DS_Store
+__MACOSX/
 
-# Jupyter
-.ipynb_checkpoints
-
-# Pytest
-.pytest_cache/
-
-# IDEs
-.vscode/
-.idea/
-
-# Mypy
-.mypy_cache/
-
-# Local datasets and generated model artifacts
-data/raw/*.csv
-models/*.joblib
-
-# Repository safety
-node_modules/
+# Environment
+.env
 .env.*
 !.env.example
-.next/
-*.log
-.idea/
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Data and model artifacts
+data/raw/*.csv
+data/raw/*.zip
+models/*.joblib
+models/*.pkl
+models/*.pickle
+*.sqlite
+*.db
+
+# Reports / generated artifacts
+reports/*.png
+reports/*.html
+reports/*.log
+reports/*.csv
+reports/*.json
+
+# Node / frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+build/
+.npm/
+.cache/
+
+# IDE
 .vscode/
+.idea/
+
+# Temp diagnostic / scratch files
+.disk-usage
+.junk-files
+.ls-files

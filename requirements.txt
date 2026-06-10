@@ -1,3 +1,4 @@
+# Core ML / data
 pandas
 numpy
 scikit-learn
@@ -5,5 +6,16 @@ imbalanced-learn
 matplotlib
 seaborn
 joblib
+
+# REST API
+fastapi
+uvicorn[standard]
+pydantic
+
+# Testing
 pytest
+httpx
+
+# Jupyter (optional, for notebook exploration)
 jupyter
+streamlit

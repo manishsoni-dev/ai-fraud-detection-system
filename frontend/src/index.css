@@ -1,0 +1,116 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+
+@import "tailwindcss";
+@config "../tailwind.config.js";
+
+@layer base {
+  body {
+    @apply bg-fintech-bg text-slate-900 font-sans antialiased overflow-x-hidden selection:bg-brand-blue/30 selection:text-slate-900;
+  }
+  
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-display tracking-tight;
+  }
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(241, 245, 249, 0.5); /* slate-100 */
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(203, 213, 225, 0.6); /* slate-300 */
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.8); /* slate-400 */
+}
+
+/* Interactive Grid Overlay */
+.tech-grid {
+  background-size: 50px 50px;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+}
+
+/* Premium Card styling */
+.glass-card-premium {
+  position: relative;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+  border-radius: inherit;
+  transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card-premium:hover {
+  transform: translateY(-3px);
+  border-color: #CBD5E1;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12);
+}
+
+/* Sidebar navigation item active indicator dot */
+.active-nav-indicator {
+  position: absolute;
+  left: 0;
+  top: 25%;
+  height: 50%;
+  width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: #6366f1;
+  box-shadow: 0 0 12px #6366f1;
+}
+
+/* Metric trend strip overlays */
+.trend-strip-up {
+  background: linear-gradient(90deg, rgba(22, 163, 74, 0.08) 0%, transparent 100%);
+  border-left: 2px solid #16A34A;
+}
+
+.trend-strip-down {
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.08) 0%, transparent 100%);
+  border-left: 2px solid #DC2626;
+}
+
+/* Scanning effect line for Live Simulator loading state */
+.scan-line {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.4), transparent);
+  animation: scan 2s linear infinite;
+  z-index: 10;
+}
+
+@keyframes scan {
+  0% { top: 0%; opacity: 0; }
+  5% { opacity: 1; }
+  95% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+
+/* Gradient highlight borders */
+.animated-gradient-border-wrapper {
+  position: relative;
+  padding: 1px;
+  border-radius: 1.25rem;
+  overflow: hidden;
+  background: linear-gradient(90deg, #E2E8F0, #CBD5E1, #E2E8F0);
+  background-size: 300% 300%;
+  animation: gradient-shift 8s ease infinite;
+}
+
+@keyframes gradient-shift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
