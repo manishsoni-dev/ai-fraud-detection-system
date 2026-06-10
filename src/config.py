@@ -3,8 +3,9 @@
 Add project-level constants and configuration here.
 """
 
+import os
 from pathlib import Path
-from typing import Final, Optional
+from typing import Final, List, Optional
 
 
 # Base project directory (two levels up from this file)
@@ -17,6 +18,30 @@ PROCESSED_DATA_DIR: Final[Path] = BASE_DIR / "data" / "processed"
 # Model and reports
 MODEL_PATH: Final[Path] = BASE_DIR / "models" / "fraud_model.joblib"
 REPORTS_DIR: Final[Path] = BASE_DIR / "reports"
+
+# ---------------------------------------------------------------------------
+# Deployment / runtime env vars
+# ---------------------------------------------------------------------------
+
+# URL to stream-download the model artifact for cloud deployments.
+# Leave empty for local dev (the artifact is trained locally).
+MODEL_ARTIFACT_URL: Final[Optional[str]] = os.getenv("MODEL_ARTIFACT_URL") or None
+
+# If true, the API startup hook raises RuntimeError when the model is absent.
+# Useful in production to fail-fast on misconfigured deployments.
+STRICT_MODEL_REQUIRED: Final[bool] = (
+    os.getenv("STRICT_MODEL_REQUIRED", "false").lower().strip() == "true"
+)
+
+# Comma-separated list of allowed CORS origins.
+# Defaults cover common Vite dev-server ports.
+_RAW_CORS: str = os.getenv(
+    "CORS_ALLOW_ORIGINS",
+    "http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176",
+)
+CORS_ALLOW_ORIGINS: Final[List[str]] = [
+    origin.strip() for origin in _RAW_CORS.split(",") if origin.strip()
+]
 METRICS_PATH: Final[Path] = REPORTS_DIR / "metrics.json"
 CLASSIFICATION_REPORT_PATH: Final[Path] = REPORTS_DIR / "classification_report.txt"
 CONFUSION_MATRIX_PATH: Final[Path] = REPORTS_DIR / "confusion_matrix.png"
@@ -166,4 +191,8 @@ __all__ = [
 	"POLICY_CALIBRATION_PATH",
 	"POLICY_CALIBRATION_CSV_PATH",
 	"POLICY_RECOMMENDATION_PATH",
+	# Deployment
+	"MODEL_ARTIFACT_URL",
+	"STRICT_MODEL_REQUIRED",
+	"CORS_ALLOW_ORIGINS",
 ]

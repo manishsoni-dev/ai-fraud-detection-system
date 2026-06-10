@@ -2,10 +2,15 @@
 
 Endpoints
 ---------
-GET  /health          — Liveness check; reports model availability.
-GET  /model-info      — Returns metadata from the trained model artifact.
-GET  /threshold-info  — Reports the active decision threshold and its source.
-POST /predict         — Scores a single transaction for fraud risk.
+GET  /health             — Liveness check; reports model and artifact status.
+GET  /model-info         — Returns metadata from the trained model artifact.
+GET  /threshold-info     — Reports the active decision threshold and its source.
+GET  /artifact-status    — Reports model artifact availability and source.
+POST /predict            — Scores a single transaction for fraud risk.
+GET  /policy-metrics     — Aggregate policy performance over the held-out test set.
+GET  /policy-recommendation — Calibrated optimal thresholds.
+GET  /rule-diagnostics   — False-review root-cause analysis.
+GET  /error-analysis     — Missed frauds and false block breakdown.
 
 Run locally
 -----------
@@ -19,20 +24,68 @@ Interactive docs
 
 from __future__ import annotations
 
+import json
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
 
+from src.artifacts import ensure_model_artifact
+from src.config import (
+    CORS_ALLOW_ORIGINS,
+    DEFAULT_PREDICTION_THRESHOLD,
+    REPORTS_DIR,
+    STRICT_MODEL_REQUIRED,
+    THRESHOLD_SUMMARY_PATH,
+)
 from src.predict import (
     get_model_info,
     load_model_artifact,
     load_recommended_threshold,
     predict_transaction,
 )
-from src.config import DEFAULT_PREDICTION_THRESHOLD, REPORTS_DIR, THRESHOLD_SUMMARY_PATH
 
 from .schemas import PredictionResponse, ThresholdInfoResponse, TransactionInput
+
+log = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Startup lifecycle
+# ---------------------------------------------------------------------------
+
+_ARTIFACT_STATUS: Dict[str, Any] = {
+    "available": False,
+    "path": "",
+    "source": "missing",
+    "message": "Startup not yet completed.",
+}
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):  # noqa: ARG001
+    """Run model artifact check on startup; log result."""
+    global _ARTIFACT_STATUS  # noqa: PLW0603
+
+    status_info = ensure_model_artifact()
+    _ARTIFACT_STATUS = status_info
+
+    if status_info["available"]:
+        log.info("✓ Model artifact ready: %s (source=%s)", status_info["path"], status_info["source"])
+    else:
+        log.warning("⚠  Model artifact unavailable: %s", status_info["message"])
+        if STRICT_MODEL_REQUIRED:
+            raise RuntimeError(
+                "STRICT_MODEL_REQUIRED=true but model artifact is missing. "
+                "Set MODEL_ARTIFACT_URL or place the artifact at the configured MODEL_PATH."
+            )
+
+    yield  # application is running
+
+    log.info("AI Fraud Detection API shutting down.")
+
 
 # ---------------------------------------------------------------------------
 # Application instance
@@ -46,14 +99,22 @@ app = FastAPI(
         "and a final business decision (allow / review / block)."
     ),
     version="2.0.0",
-    contact={
-        "name": "AI Fraud Detection System",
-    },
-    license_info={
-        "name": "MIT",
-    },
+    contact={"name": "AI Fraud Detection System"},
+    license_info={"name": "MIT"},
+    lifespan=lifespan,
 )
 
+# ---------------------------------------------------------------------------
+# CORS — configured via CORS_ALLOW_ORIGINS env var
+# ---------------------------------------------------------------------------
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ALLOW_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 # ---------------------------------------------------------------------------
 # Endpoints
@@ -63,7 +124,7 @@ app = FastAPI(
 @app.get(
     "/health",
     summary="Health check",
-    response_description="Service status and model availability.",
+    response_description="Service status, model availability, and artifact info.",
     tags=["Operations"],
 )
 def health() -> Dict[str, Any]:
@@ -84,7 +145,24 @@ def health() -> Dict[str, Any]:
         "status": "ok",
         "service": "AI Fraud Detection Risk Engine",
         "model_loaded": model_loaded,
+        "artifact_available": _ARTIFACT_STATUS.get("available", False),
+        "artifact_source": _ARTIFACT_STATUS.get("source", "unknown"),
     }
+
+
+@app.get(
+    "/artifact-status",
+    summary="Model artifact availability",
+    response_description="Reports whether the model artifact is present and where it came from.",
+    tags=["Operations"],
+)
+def artifact_status() -> Dict[str, Any]:
+    """Return the model artifact availability status captured at startup.
+
+    Useful for deployment smoke tests and monitoring dashboards.
+    Source is one of: ``"local"`` | ``"downloaded"`` | ``"missing"``.
+    """
+    return _ARTIFACT_STATUS
 
 
 @app.get(
@@ -181,6 +259,16 @@ def predict(transaction: TransactionInput) -> PredictionResponse:
     500 Internal Server Error
         If prediction fails for an unexpected reason.
     """
+    # Surface a clear message when the model is absent
+    if not _ARTIFACT_STATUS.get("available", False):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Model artifact is missing. "
+                "Set MODEL_ARTIFACT_URL or place the model at models/fraud_model.joblib."
+            ),
+        )
+
     payload = transaction.model_dump()
 
     try:
@@ -204,6 +292,29 @@ def predict(transaction: TransactionInput) -> PredictionResponse:
     return PredictionResponse(**result)
 
 
+# ---------------------------------------------------------------------------
+# Report endpoints (read pre-generated JSON from reports/)
+# ---------------------------------------------------------------------------
+
+
+def _load_report(filename: str, not_found_hint: str) -> Dict[str, Any]:
+    """Load a JSON report file from REPORTS_DIR; raise appropriate HTTP errors."""
+    report_path = REPORTS_DIR / filename
+    if not report_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=not_found_hint,
+        )
+    try:
+        with open(report_path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to load {filename}: {exc}",
+        ) from exc
+
+
 @app.get(
     "/policy-metrics",
     summary="Decision Policy Metrics",
@@ -211,28 +322,11 @@ def predict(transaction: TransactionInput) -> PredictionResponse:
     tags=["Operations"],
 )
 def policy_metrics() -> Dict[str, Any]:
-    """Return the summary metrics from policy evaluation over the test set.
-
-    Raises
-    ------
-    404 Not Found
-        If the policy evaluation report has not been generated yet.
-    """
-    report_path = REPORTS_DIR / "policy_evaluation.json"
-    if not report_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Policy evaluation report not found. Run 'python -m src.policy_evaluate' first.",
-        )
-    try:
-        import json
-        with open(report_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load policy metrics: {exc}",
-        ) from exc
+    """Return the summary metrics from policy evaluation over the test set."""
+    return _load_report(
+        "policy_evaluation.json",
+        "Policy evaluation report not found. Run 'python -m src.policy_evaluate' first.",
+    )
 
 
 @app.get(
@@ -242,28 +336,11 @@ def policy_metrics() -> Dict[str, Any]:
     tags=["Operations"],
 )
 def policy_recommendation() -> Dict[str, Any]:
-    """Return the recommended risk thresholds from policy calibration.
-
-    Raises
-    ------
-    404 Not Found
-        If the policy recommendation report has not been generated yet.
-    """
-    report_path = REPORTS_DIR / "policy_recommendation.json"
-    if not report_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Policy recommendation report not found. Run 'python -m src.policy_calibrate' first.",
-        )
-    try:
-        import json
-        with open(report_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load policy recommendation: {exc}",
-        ) from exc
+    """Return the recommended risk thresholds from policy calibration."""
+    return _load_report(
+        "policy_recommendation.json",
+        "Policy recommendation not found. Run 'python -m src.policy_calibrate' first.",
+    )
 
 
 @app.get(
@@ -273,28 +350,11 @@ def policy_recommendation() -> Dict[str, Any]:
     tags=["Operations"],
 )
 def rule_diagnostics() -> Dict[str, Any]:
-    """Return the rule diagnostics report.
-
-    Raises
-    ------
-    404 Not Found
-        If the rule diagnostics report has not been generated yet.
-    """
-    report_path = REPORTS_DIR / "rule_diagnostics.json"
-    if not report_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Run python -m src.rule_diagnostics after python -m src.policy_evaluate.",
-        )
-    try:
-        import json
-        with open(report_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load rule diagnostics: {exc}",
-        ) from exc
+    """Return the rule diagnostics report."""
+    return _load_report(
+        "rule_diagnostics.json",
+        "Run 'python -m src.rule_diagnostics' after 'python -m src.policy_evaluate'.",
+    )
 
 
 @app.get(
@@ -304,26 +364,8 @@ def rule_diagnostics() -> Dict[str, Any]:
     tags=["Operations"],
 )
 def error_analysis() -> Dict[str, Any]:
-    """Return the error analysis report.
-
-    Raises
-    ------
-    404 Not Found
-        If the error analysis report has not been generated yet.
-    """
-    report_path = REPORTS_DIR / "error_analysis.json"
-    if not report_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Run python -m src.error_analysis after python -m src.policy_evaluate.",
-        )
-    try:
-        import json
-        with open(report_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load error analysis: {exc}",
-        ) from exc
-
+    """Return the error analysis report."""
+    return _load_report(
+        "error_analysis.json",
+        "Run 'python -m src.error_analysis' after 'python -m src.policy_evaluate'.",
+    )

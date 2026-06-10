@@ -15,9 +15,11 @@ __MACOSX/
 .env
 .env.*
 !.env.example
+!.env.production.example
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+!frontend/.env.production.example
 
 # Data and model artifacts
 data/raw/*.csv

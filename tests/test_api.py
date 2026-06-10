@@ -3,6 +3,10 @@
 All tests use FastAPI's TestClient (backed by httpx) and monkeypatch the
 prediction layer so that no model file or training data is required.
 Tests are fast, isolated, and fully deterministic.
+
+The lifespan hook calls ensure_model_artifact() on startup; we patch both
+the function AND the global _ARTIFACT_STATUS so all endpoints behave as if
+the model is available throughout the test session.
 """
 
 from __future__ import annotations
@@ -14,7 +18,21 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+# Fake artifact status used across all tests in this module
+_FAKE_ARTIFACT_OK = {
+    "available": True,
+    "path": "models/fraud_model.joblib",
+    "source": "local",
+    "message": "Model artifact found locally (test stub).",
+}
+
+# Import app with the lifespan hook neutralised
+with patch("app.main.ensure_model_artifact", return_value=_FAKE_ARTIFACT_OK):
+    import app.main as _main_module
+    from app.main import app
+
+# Force the module-level status dict to match our fake so /predict passes
+_main_module._ARTIFACT_STATUS = _FAKE_ARTIFACT_OK
 
 client = TestClient(app)
 
@@ -382,6 +400,89 @@ class TestPolicyRecommendationEndpoint:
     def test_returns_404_when_report_missing(self, tmp_path):
         with patch("app.main.REPORTS_DIR", tmp_path):
             response = client.get("/policy-recommendation")
-            
+
         assert response.status_code == 404
         assert "not found" in response.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# GET /artifact-status  (new endpoint)
+# ---------------------------------------------------------------------------
+
+
+class TestArtifactStatusEndpoint:
+    def test_returns_200(self):
+        response = client.get("/artifact-status")
+        assert response.status_code == 200
+
+    def test_response_has_available_field(self):
+        response = client.get("/artifact-status")
+        data = response.json()
+        assert "available" in data
+
+    def test_response_has_source_field(self):
+        response = client.get("/artifact-status")
+        data = response.json()
+        assert "source" in data
+        assert data["source"] in ("local", "downloaded", "missing")
+
+    def test_response_has_path_field(self):
+        response = client.get("/artifact-status")
+        data = response.json()
+        assert "path" in data
+
+    def test_response_has_message_field(self):
+        response = client.get("/artifact-status")
+        data = response.json()
+        assert "message" in data
+        assert isinstance(data["message"], str)
+
+    def test_startup_stub_shows_available(self):
+        """Our test-time stub marks the artifact as available."""
+        response = client.get("/artifact-status")
+        data = response.json()
+        assert data["available"] is True
+        assert data["source"] == "local"
+
+
+# ---------------------------------------------------------------------------
+# GET /health — now includes artifact_available field
+# ---------------------------------------------------------------------------
+
+
+class TestHealthArtifactField:
+    def test_health_has_artifact_available(self):
+        response = client.get("/health")
+        data = response.json()
+        assert "artifact_available" in data
+
+    def test_health_has_artifact_source(self):
+        response = client.get("/health")
+        data = response.json()
+        assert "artifact_source" in data
+
+
+# ---------------------------------------------------------------------------
+# POST /predict — model missing scenario
+# ---------------------------------------------------------------------------
+
+
+class TestPredictMissingModel:
+    def test_predict_returns_503_when_artifact_unavailable(self):
+        """When _ARTIFACT_STATUS reports unavailable, /predict must return 503."""
+        import app.main as main_module
+
+        original = main_module._ARTIFACT_STATUS
+        try:
+            main_module._ARTIFACT_STATUS = {
+                "available": False,
+                "path": "models/fraud_model.joblib",
+                "source": "missing",
+                "message": "No model.",
+            }
+            response = client.post("/predict", json=VALID_PAYLOAD)
+            assert response.status_code == 503
+            assert "Model artifact is missing" in response.json()["detail"]
+        finally:
+            main_module._ARTIFACT_STATUS = original
+
