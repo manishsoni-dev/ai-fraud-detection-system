@@ -29,6 +29,7 @@ COPY --from=builder /install /usr/local
 # Copy application source (data/models not included — mount at runtime)
 COPY app/       ./app/
 COPY src/       ./src/
+COPY scripts/   ./scripts/
 COPY main.py    ./main.py
 
 # Create directories that the app will write to at runtime

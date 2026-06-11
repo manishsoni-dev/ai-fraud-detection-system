@@ -25,7 +25,6 @@ Environment variables:
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Any, Dict, List
 
 from .config import (
@@ -42,26 +41,73 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def report_files_status() -> List[Dict[str, Any]]:
-    """Return existence status for each required report file.
+def _report_file_entries() -> List[Dict[str, Any]]:
+    """Return per-file status entries for each required report."""
+    return [
+        {
+            "name": path.name,
+            "path": str(path),
+            "exists": path.exists(),
+        }
+        for path in REPORT_BOOTSTRAP_REQUIRED_FILES
+    ]
+
+
+def report_files_status() -> Dict[str, Any]:
+    """Return required, existing, and missing report file status.
 
     Returns
     -------
-    list of dicts with keys: ``name``, ``path``, ``exists``.
+    dict with keys:
+    ``required_files``, ``existing_files``, ``missing_files``, and ``files``.
     """
-    return [
-        {
-            "name": p.name,
-            "path": str(p),
-            "exists": p.exists(),
-        }
-        for p in REPORT_BOOTSTRAP_REQUIRED_FILES
-    ]
+    entries = _report_file_entries()
+    return {
+        "required_files": [entry["path"] for entry in entries],
+        "existing_files": [entry["path"] for entry in entries if entry["exists"]],
+        "missing_files": [entry["path"] for entry in entries if not entry["exists"]],
+        "files": entries,
+    }
 
 
 def reports_available() -> bool:
     """Return True if every required report file exists on disk."""
-    return all(p.exists() for p in REPORT_BOOTSTRAP_REQUIRED_FILES)
+    return len(report_files_status()["missing_files"]) == 0
+
+
+def _status_message(
+    reports_are_available: bool,
+    *,
+    enabled: bool,
+    skipped_reason: str | None = None,
+    errors: Dict[str, str] | None = None,
+) -> str:
+    """Build a concise human-readable status message."""
+    if reports_are_available:
+        return "All required analytical reports are available."
+    if skipped_reason == "model_artifact_missing":
+        return (
+            "Report generation is enabled, but the model artifact is missing; "
+            "the API is running in degraded mode."
+        )
+    if errors:
+        return "Report generation finished with errors; some reports are missing."
+    if enabled:
+        return "Report generation is enabled, but some reports are missing."
+    return "Report generation is disabled; some reports are missing."
+
+
+def _base_status(*, enabled: bool) -> Dict[str, Any]:
+    """Return the public report status shape plus compatibility fields."""
+    file_status = report_files_status()
+    available = len(file_status["missing_files"]) == 0
+    return {
+        **file_status,
+        "reports_available": available,
+        "generate_reports_on_startup": enabled,
+        "bootstrap_enabled": enabled,
+        "message": _status_message(available, enabled=enabled),
+    }
 
 
 def generate_reports() -> Dict[str, Any]:
@@ -176,28 +222,17 @@ def ensure_reports_if_enabled() -> Dict[str, Any]:
     - If model artifact is absent → skip with a warning (degraded mode).
     - Otherwise → call ``generate_reports()``.
     """
-    status_entries = report_files_status()
-    all_present = all(e["exists"] for e in status_entries)
+    status_info = _base_status(enabled=GENERATE_REPORTS_ON_STARTUP)
 
     if not GENERATE_REPORTS_ON_STARTUP:
         log.info(
             "Bootstrap: GENERATE_REPORTS_ON_STARTUP=false — skipping report generation."
         )
-        return {
-            "bootstrap_enabled": False,
-            "reports_available": all_present,
-            "files": status_entries,
-        }
+        return status_info
 
-    if all_present:
+    if status_info["reports_available"]:
         log.info("Bootstrap: all reports already present — skipping generation.")
-        return {
-            "bootstrap_enabled": True,
-            "reports_available": True,
-            "generated": [],
-            "errors": {},
-            "files": status_entries,
-        }
+        return {**status_info, "generated": [], "errors": {}}
 
     if not MODEL_PATH.exists():
         log.warning(
@@ -205,22 +240,29 @@ def ensure_reports_if_enabled() -> Dict[str, Any]:
             "at %s. Cannot generate reports. Continuing in degraded mode.",
             MODEL_PATH,
         )
-        return {
-            "bootstrap_enabled": True,
-            "reports_available": False,
-            "skipped_reason": "model_artifact_missing",
-            "files": status_entries,
-        }
+        status_info.update(
+            {
+                "skipped_reason": "model_artifact_missing",
+                "message": _status_message(
+                    False,
+                    enabled=True,
+                    skipped_reason="model_artifact_missing",
+                ),
+            }
+        )
+        return status_info
 
     log.info("Bootstrap: generating missing reports…")
     result = generate_reports()
 
-    # Refresh file status after generation attempt
-    updated_status = report_files_status()
-    result["bootstrap_enabled"] = True
-    result["reports_available"] = all(e["exists"] for e in updated_status)
-    result["files"] = updated_status
-    return result
+    updated_status = _base_status(enabled=True)
+    updated_status.update(result)
+    updated_status["message"] = _status_message(
+        updated_status["reports_available"],
+        enabled=True,
+        errors=result.get("errors"),
+    )
+    return updated_status
 
 
 # ---------------------------------------------------------------------------
@@ -246,7 +288,7 @@ def main() -> None:
 
     if reports_available():
         print("\n✓ All required reports already present — nothing to do.\n")
-        for entry in report_files_status():
+        for entry in report_files_status()["files"]:
             print(f"  ✓ {entry['name']}")
         sys.exit(0)
 

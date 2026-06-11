@@ -38,6 +38,7 @@ from src.artifacts import ensure_model_artifact
 from src.config import (
     CORS_ALLOW_ORIGINS,
     DEFAULT_PREDICTION_THRESHOLD,
+    GENERATE_REPORTS_ON_STARTUP,
     REPORTS_DIR,
     STRICT_MODEL_REQUIRED,
     THRESHOLD_SUMMARY_PATH,
@@ -48,7 +49,7 @@ from src.predict import (
     load_recommended_threshold,
     predict_transaction,
 )
-from src.report_bootstrap import ensure_reports_if_enabled
+from src.report_bootstrap import ensure_reports_if_enabled, report_files_status
 
 from .schemas import PredictionResponse, ThresholdInfoResponse, TransactionInput
 
@@ -67,9 +68,40 @@ _ARTIFACT_STATUS: Dict[str, Any] = {
 
 _REPORT_STATUS: Dict[str, Any] = {
     "bootstrap_enabled": False,
+    "generate_reports_on_startup": GENERATE_REPORTS_ON_STARTUP,
     "reports_available": False,
+    "required_files": [],
+    "existing_files": [],
+    "missing_files": [],
+    "files": [],
     "message": "Startup not yet completed.",
 }
+
+
+def _report_status_payload(status_info: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the stable /report-status response shape with fresh file status."""
+    file_status = report_files_status()
+    reports_are_available = len(file_status["missing_files"]) == 0
+    generate_on_startup = status_info.get(
+        "generate_reports_on_startup",
+        GENERATE_REPORTS_ON_STARTUP,
+    )
+    message = status_info.get("message")
+    if not message or message == "Startup not yet completed.":
+        message = (
+            "All required analytical reports are available."
+            if reports_are_available
+            else "Some analytical reports are missing."
+        )
+
+    return {
+        **status_info,
+        **file_status,
+        "reports_available": reports_are_available,
+        "generate_reports_on_startup": generate_on_startup,
+        "bootstrap_enabled": status_info.get("bootstrap_enabled", generate_on_startup),
+        "message": message,
+    }
 
 
 @asynccontextmanager
@@ -93,7 +125,7 @@ async def lifespan(application: FastAPI):  # noqa: ARG001
     # Conditionally regenerate analytical reports (controlled by
     # GENERATE_REPORTS_ON_STARTUP env var; default=false for local dev).
     report_status = ensure_reports_if_enabled()
-    _REPORT_STATUS = report_status
+    _REPORT_STATUS = _report_status_payload(report_status)
     if report_status.get("reports_available"):
         log.info("✓ Analytical reports available.")
     else:
@@ -202,7 +234,7 @@ def report_status() -> Dict[str, Any]:
     Run ``./scripts/run_reports.sh`` or set ``GENERATE_REPORTS_ON_STARTUP=true``
     to populate the reports before starting the server.
     """
-    return _REPORT_STATUS
+    return _report_status_payload(_REPORT_STATUS)
 
 
 @app.get(

@@ -31,19 +31,27 @@ def test_report_files_status(mock_bootstrap_env):
     from src.report_bootstrap import report_files_status, reports_available
     
     status = report_files_status()
-    assert len(status) == 4
-    for entry in status:
+    assert len(status["files"]) == 4
+    assert len(status["required_files"]) == 4
+    assert len(status["existing_files"]) == 0
+    assert len(status["missing_files"]) == 4
+    for entry in status["files"]:
         assert entry["exists"] is False
     assert reports_available() is False
     
     mock_bootstrap_env["required_files"][0].touch()
     status = report_files_status()
-    assert status[0]["exists"] is True
-    assert status[1]["exists"] is False
+    assert status["files"][0]["exists"] is True
+    assert status["files"][1]["exists"] is False
+    assert len(status["existing_files"]) == 1
+    assert len(status["missing_files"]) == 3
     assert reports_available() is False
     
     for f in mock_bootstrap_env["required_files"]:
         f.touch()
+    status = report_files_status()
+    assert len(status["existing_files"]) == 4
+    assert status["missing_files"] == []
     assert reports_available() is True
 
 @patch("src.report_bootstrap.generate_reports")
@@ -53,7 +61,9 @@ def test_ensure_reports_if_enabled_disabled(mock_gen, mock_bootstrap_env, monkey
     
     res = ensure_reports_if_enabled()
     assert res["bootstrap_enabled"] is False
+    assert res["generate_reports_on_startup"] is False
     assert res["reports_available"] is False
+    assert len(res["missing_files"]) == 4
     mock_gen.assert_not_called()
 
 @patch("src.report_bootstrap.generate_reports")
@@ -64,8 +74,10 @@ def test_ensure_reports_if_enabled_all_exist(mock_gen, mock_bootstrap_env):
         
     res = ensure_reports_if_enabled()
     assert res["bootstrap_enabled"] is True
+    assert res["generate_reports_on_startup"] is True
     assert res["reports_available"] is True
     assert res["generated"] == []
+    assert res["missing_files"] == []
     mock_gen.assert_not_called()
 
 @patch("src.report_bootstrap.generate_reports")
@@ -76,6 +88,7 @@ def test_ensure_reports_if_enabled_model_missing(mock_gen, mock_bootstrap_env):
     assert res["bootstrap_enabled"] is True
     assert res["reports_available"] is False
     assert res["skipped_reason"] == "model_artifact_missing"
+    assert "model artifact is missing" in res["message"]
     mock_gen.assert_not_called()
 
 @patch("src.report_bootstrap.generate_reports")

@@ -223,6 +223,9 @@ curl -sf "$BASE_URL/health" | python -m json.tool
 # Artifact status
 curl -sf "$BASE_URL/artifact-status" | python -m json.tool
 
+# Report status
+curl -sf "$BASE_URL/report-status" | python -m json.tool
+
 # Policy recommendation (404 if reports not generated yet)
 curl -s "$BASE_URL/policy-recommendation" | python -m json.tool
 
@@ -238,6 +241,7 @@ Or use the convenience script:
 ```bash
 ./scripts/smoke_api.sh
 BASE_URL=https://your-backend.onrender.com ./scripts/smoke_api.sh
+STRICT_REPORTS_REQUIRED=true BASE_URL=https://your-backend.onrender.com ./scripts/smoke_api.sh
 ```
 
 ---
@@ -264,6 +268,11 @@ Check report availability status via the `/report-status` endpoint:
 ```bash
 curl -sf "$BASE_URL/report-status" | python -m json.tool
 ```
+
+The endpoint returns `reports_available`, `required_files`, `missing_files`,
+`generate_reports_on_startup`, and a human-readable `message`. The smoke test
+warns when reports are missing by default; set `STRICT_REPORTS_REQUIRED=true`
+to fail the smoke test when any required report is unavailable.
 
 ### Alternative: Offline Report Commit
 If you do not want to generate reports on startup, you can generate them locally and commit them using `--force`:

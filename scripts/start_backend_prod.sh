@@ -2,8 +2,7 @@
 # =============================================================================
 # start_backend_prod.sh — Production startup script for the FastAPI backend.
 #
-# Optionally generates missing analytical reports before launching uvicorn.
-# Controlled by the GENERATE_REPORTS_ON_STARTUP env var.
+# Model and report bootstrap run inside the FastAPI startup lifecycle.
 # =============================================================================
 set -euo pipefail
 
@@ -13,15 +12,21 @@ cd "$ROOT"
 
 PORT="${PORT:-8000}"
 
-# Optionally run report bootstrap using the CLI module
-if [ "${GENERATE_REPORTS_ON_STARTUP:-false}" = "true" ]; then
-    echo "GENERATE_REPORTS_ON_STARTUP=true: Attempting report bootstrap..."
-    # Run bootstrap but handle failure gracefully so the API can still start in degraded mode.
-    python -m src.report_bootstrap || echo "Warning: Report bootstrap completed with warnings or error. Continuing to start FastAPI server."
+echo "======================================================================"
+echo "  AI Fraud Detection - Production Backend Startup"
+echo "======================================================================"
+echo "  MODEL_PATH=${MODEL_PATH:-models/fraud_model.joblib}"
+if [ -n "${MODEL_ARTIFACT_URL:-}" ]; then
+    echo "  MODEL_ARTIFACT_URL=set"
 else
-    echo "GENERATE_REPORTS_ON_STARTUP=false: Skipping report bootstrap pre-run."
+    echo "  MODEL_ARTIFACT_URL=unset"
 fi
+echo "  STRICT_MODEL_REQUIRED=${STRICT_MODEL_REQUIRED:-false}"
+echo "  GENERATE_REPORTS_ON_STARTUP=${GENERATE_REPORTS_ON_STARTUP:-false}"
+echo "  PORT=${PORT}"
+echo "======================================================================"
+echo ""
 
 echo "Starting FastAPI backend in production mode on port ${PORT}..."
 # Using exec to replace the shell process with uvicorn (proper signal forwarding)
-exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT}"
+exec python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT}"

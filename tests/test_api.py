@@ -492,6 +492,30 @@ class TestPredictMissingModel:
 # ---------------------------------------------------------------------------
 
 
+def _fake_report_file_status(*, available: bool) -> Dict[str, Any]:
+    required = [
+        "reports/policy_evaluation.json",
+        "reports/policy_recommendation.json",
+        "reports/rule_diagnostics.json",
+        "reports/error_analysis.json",
+    ]
+    existing = required if available else required[:1]
+    missing = [] if available else required[1:]
+    return {
+        "required_files": required,
+        "existing_files": existing,
+        "missing_files": missing,
+        "files": [
+            {
+                "name": Path(path).name,
+                "path": path,
+                "exists": path in existing,
+            }
+            for path in required
+        ],
+    }
+
+
 class TestReportStatus:
     """Tests for GET /report-status endpoint."""
 
@@ -504,10 +528,29 @@ class TestReportStatus:
         data = response.json()
         assert "bootstrap_enabled" in data
 
+    def test_response_has_generate_reports_on_startup_field(self):
+        response = client.get("/report-status")
+        data = response.json()
+        assert "generate_reports_on_startup" in data
+
     def test_response_has_reports_available_field(self):
         response = client.get("/report-status")
         data = response.json()
         assert "reports_available" in data
+
+    def test_response_has_required_and_missing_files(self):
+        response = client.get("/report-status")
+        data = response.json()
+        assert "required_files" in data
+        assert "missing_files" in data
+        assert isinstance(data["required_files"], list)
+        assert isinstance(data["missing_files"], list)
+
+    def test_response_has_message_field(self):
+        response = client.get("/report-status")
+        data = response.json()
+        assert "message" in data
+        assert isinstance(data["message"], str)
 
     def test_reports_available_false_by_default(self):
         """In the test environment, GENERATE_REPORTS_ON_STARTUP defaults to false
@@ -526,15 +569,22 @@ class TestReportStatus:
         try:
             main_module._REPORT_STATUS = {
                 "bootstrap_enabled": True,
+                "generate_reports_on_startup": True,
                 "reports_available": True,
                 "generated": ["policy_evaluation.json"],
                 "errors": {},
                 "files": [],
             }
-            response = client.get("/report-status")
+            with patch(
+                "app.main.report_files_status",
+                return_value=_fake_report_file_status(available=True),
+            ):
+                response = client.get("/report-status")
             data = response.json()
             assert data["bootstrap_enabled"] is True
+            assert data["generate_reports_on_startup"] is True
             assert data["reports_available"] is True
+            assert data["missing_files"] == []
         finally:
             main_module._REPORT_STATUS = original
 
@@ -545,13 +595,20 @@ class TestReportStatus:
         try:
             main_module._REPORT_STATUS = {
                 "bootstrap_enabled": False,
+                "generate_reports_on_startup": False,
                 "reports_available": False,
                 "files": [],
             }
-            response = client.get("/report-status")
+            with patch(
+                "app.main.report_files_status",
+                return_value=_fake_report_file_status(available=False),
+            ):
+                response = client.get("/report-status")
             data = response.json()
             assert data["bootstrap_enabled"] is False
+            assert data["generate_reports_on_startup"] is False
             assert data["reports_available"] is False
+            assert len(data["missing_files"]) == 3
         finally:
             main_module._REPORT_STATUS = original
 
@@ -562,14 +619,57 @@ class TestReportStatus:
         try:
             main_module._REPORT_STATUS = {
                 "bootstrap_enabled": True,
+                "generate_reports_on_startup": True,
                 "reports_available": False,
                 "skipped_reason": "model_artifact_missing",
                 "files": [],
             }
-            response = client.get("/report-status")
+            with patch(
+                "app.main.report_files_status",
+                return_value=_fake_report_file_status(available=False),
+            ):
+                response = client.get("/report-status")
             data = response.json()
             assert data["bootstrap_enabled"] is True
+            assert data["generate_reports_on_startup"] is True
             assert data["reports_available"] is False
             assert data.get("skipped_reason") == "model_artifact_missing"
+        finally:
+            main_module._REPORT_STATUS = original
+
+    def test_startup_does_not_crash_when_report_generation_disabled(self):
+        import app.main as main_module
+
+        original = main_module._REPORT_STATUS
+        disabled_status = {
+            "bootstrap_enabled": False,
+            "generate_reports_on_startup": False,
+            "reports_available": False,
+            "required_files": [],
+            "existing_files": [],
+            "missing_files": [],
+            "files": [],
+            "message": "Report generation is disabled; some reports are missing.",
+        }
+        try:
+            with patch.object(
+                main_module,
+                "ensure_model_artifact",
+                return_value=_FAKE_ARTIFACT_OK,
+            ), patch.object(
+                main_module,
+                "ensure_reports_if_enabled",
+                return_value=disabled_status,
+            ), patch(
+                "app.main.report_files_status",
+                return_value=_fake_report_file_status(available=False),
+            ):
+                with TestClient(main_module.app) as lifespan_client:
+                    response = lifespan_client.get("/report-status")
+
+            data = response.json()
+            assert response.status_code == 200
+            assert data["generate_reports_on_startup"] is False
+            assert data["reports_available"] is False
         finally:
             main_module._REPORT_STATUS = original

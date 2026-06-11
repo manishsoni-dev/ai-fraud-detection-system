@@ -9,6 +9,7 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://127.0.0.1:8000}"
+STRICT_REPORTS_REQUIRED="${STRICT_REPORTS_REQUIRED:-false}"
 PASS=0
 FAIL=0
 
@@ -67,9 +68,21 @@ echo ""
 echo "→ GET /report-status"
 REPORT_STATUS=$(curl -sf --max-time 10 "$BASE_URL/report-status" 2>&1) || { red "  ✗ /report-status failed"; FAIL=$((FAIL+1)); REPORT_STATUS=""; }
 if [ -n "$REPORT_STATUS" ]; then
-  check "/report-status has bootstrap_enabled field" "$REPORT_STATUS" '"bootstrap_enabled"'
-  check "/report-status has reports_available field"  "$REPORT_STATUS" '"reports_available"'
-  dim   "  $(echo "$REPORT_STATUS" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(f\"bootstrap_enabled={d['"'"'bootstrap_enabled'"'"']}, reports_available={d['"'"'reports_available'"'"']}\"' 2>/dev/null || echo "$REPORT_STATUS")"
+  check "/report-status has reports_available field" "$REPORT_STATUS" '"reports_available"'
+  check "/report-status has required_files field"     "$REPORT_STATUS" '"required_files"'
+  check "/report-status has missing_files field"      "$REPORT_STATUS" '"missing_files"'
+  check "/report-status has startup flag"             "$REPORT_STATUS" '"generate_reports_on_startup"'
+  dim   "  $(echo "$REPORT_STATUS" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(f\"reports_available={d.get('\"'\"'reports_available'\"'\"')}, missing={len(d.get('\"'\"'missing_files'\"'\"', []))}, generate_reports_on_startup={d.get('\"'\"'generate_reports_on_startup'\"'\"')}\")' 2>/dev/null || echo "$REPORT_STATUS")"
+
+  REPORTS_AVAILABLE=$(echo "$REPORT_STATUS" | python3 -c 'import sys,json; print(str(bool(json.load(sys.stdin).get("reports_available"))).lower())' 2>/dev/null || echo "false")
+  if [ "$REPORTS_AVAILABLE" != "true" ]; then
+    if [ "$STRICT_REPORTS_REQUIRED" = "true" ]; then
+      red "  ✗ reports missing and STRICT_REPORTS_REQUIRED=true"
+      FAIL=$((FAIL + 1))
+    else
+      dim "  !  Reports are missing; continuing because STRICT_REPORTS_REQUIRED=false"
+    fi
+  fi
 fi
 echo ""
 
